@@ -1,17 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { CSSProperties } from 'react'
-import { loadTexture } from '../InfiniteCanvas/utils'
 import './Intro.css'
+import { loadTexture } from '../InfiniteCanvas/utils'
 
 type IntroProps = {
+  /** foto yang sedang dipilih (kosong sebelum pengguna memilih jumlah) */
   images: string[]
+  /** semua foto, dipakai untuk tumpukan polaroid di layar pembuka */
+  count: number | null
+  options: readonly number[]
   eyebrow?: string
   title?: string
   subtitle?: string
+  onSelectCount: (count: number) => void
   onEnter: () => void
 }
 
 const MIN_LOADING_MS = 1800 // supaya animasi polaroid sempat terlihat
+// Cukup satu batch kecil untuk pratinjau; foto lain diunduh saat dibutuhkan
+// oleh canvas supaya kunjungan pertama tidak menyedot banyak data.
+const PRELOAD_COUNT = 6
 
 // posisi 3 polaroid: [geser saat siap, rotasi awal, rotasi saat siap, delay]
 const STACK = [
@@ -22,46 +29,61 @@ const STACK = [
 
 export default function Intro({
   images,
+  count,
+  options,
   eyebrow = 'xiirpl2',
   title = 'Kenangan',
   subtitle = 'Potongan waktu yang ingin selalu kita simpan.',
+  onSelectCount,
   onEnter,
 }: IntroProps) {
-  const [loaded, setLoaded] = useState(0)
-  const [ready, setReady] = useState(false)
+  // status muat disimpan bersama kunci jumlah foto, jadi saat pilihan berubah
+  // nilai lama otomatis dianggap belum siap tanpa reset sinkron di effect.
+  const loadKey = count === null ? 'none' : String(count)
+  const [loadState, setLoadState] = useState({ key: 'none', loaded: 0, ready: false })
+  const { loaded, ready } =
+    loadState.key === loadKey ? loadState : { loaded: 0, ready: false }
   const [leaving, setLeaving] = useState(false)
   const [gone, setGone] = useState(false)
 
-  const total = images.length
+  const preloadImages = useMemo(() => images.slice(0, PRELOAD_COUNT), [images])
+  const preloadTotal = preloadImages.length
   const stackPhotos = useMemo(
-    () => STACK.map((_, i) => images[Math.floor((i + 1) * (total / 4)) % total]),
-    [images, total]
+    () =>
+      STACK.map(
+        (_, i) => images[Math.floor((i + 1) * (images.length / 4)) % images.length]
+      ),
+    [images]
   )
 
-  // memuat semua foto (hasilnya dipakai ulang oleh canvas, jadi tidak dimuat dua kali)
+  // hanya memuat beberapa foto awal (hasilnya dipakai ulang oleh canvas)
   useEffect(() => {
+    if (count === null || preloadImages.length === 0) return
+
     let alive = true
-    let count = 0
-    const tasks = images.map((src) =>
+    let loadedCount = 0
+    const tasks = preloadImages.map((src) =>
       loadTexture(src)
         .catch(() => null)
         .finally(() => {
           if (!alive) return
-          count++
-          setLoaded(count)
+          loadedCount++
+          setLoadState({ key: loadKey, loaded: loadedCount, ready: false })
         })
     )
     const minDelay = new Promise((r) => setTimeout(r, MIN_LOADING_MS))
     Promise.all([Promise.all(tasks), minDelay]).then(() => {
-      if (alive) setReady(true)
+      if (alive) {
+        setLoadState({ key: loadKey, loaded: preloadImages.length, ready: true })
+      }
     })
     return () => {
       alive = false
     }
-  }, [images])
+  }, [preloadImages, count, loadKey])
 
   const handleEnter = () => {
-    if (!ready || leaving) return
+    if (!ready || leaving || count === null) return
     setLeaving(true)
     onEnter()
     window.setTimeout(() => setGone(true), 1700)
@@ -69,7 +91,7 @@ export default function Intro({
 
   if (gone) return null
 
-  const progress = total ? loaded / total : 1
+  const progress = preloadTotal ? loaded / preloadTotal : 1
 
   return (
     <div
@@ -82,7 +104,12 @@ export default function Intro({
             <div
               key={i}
               className="intro-photo"
-              style={{ '--x': p.x, '--r0': p.r0, '--r1': p.r1, '--d': p.d } as CSSProperties}
+              style={{
+                '--x': p.x,
+                '--r0': p.r0,
+                '--r1': p.r1,
+                '--d': p.d,
+              } as React.CSSProperties}
             >
               <div className="intro-photo-inner">
                 <img src={stackPhotos[i]} alt="" draggable={false} />
@@ -91,25 +118,43 @@ export default function Intro({
           ))}
         </div>
 
-        <p className="intro-eyebrow reveal" style={{ '--d': '0.7s' } as CSSProperties}>
+        <p className="intro-eyebrow reveal" style={{ '--d': '0.7s' } as React.CSSProperties}>
           {eyebrow}
         </p>
-        <h1 className="intro-title reveal" style={{ '--d': '0.85s' } as CSSProperties}>
+        <h1 className="intro-title reveal" style={{ '--d': '0.85s' } as React.CSSProperties}>
           {title}
         </h1>
-        <p className="intro-subtitle reveal" style={{ '--d': '1s' } as CSSProperties}>
+        <p className="intro-subtitle reveal" style={{ '--d': '1s' } as React.CSSProperties}>
           {subtitle}
         </p>
 
-        <div className="intro-status reveal" style={{ '--d': '1.15s' } as CSSProperties}>
-          <div className={`intro-loader ${ready ? 'is-hidden' : ''}`}>
-            <div className="intro-bar">
-              <span style={{ '--p': `${progress * 100}%` } as CSSProperties} />
-            </div>
-            <span className="intro-count">
-              Memuat kenangan · {String(loaded).padStart(2, '0')}/{String(total).padStart(2, '0')}
-            </span>
+        <div className="intro-picker reveal" style={{ '--d': '1.15s' } as React.CSSProperties}>
+          <p className="intro-picker-label">Pilih jumlah foto</p>
+          <div className="intro-options" role="group" aria-label="Jumlah foto">
+            {options.map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`intro-option ${count === option ? 'is-active' : ''}`}
+                aria-pressed={count === option}
+                onClick={() => onSelectCount(option)}
+              >
+                <span className="intro-option-num">{option}</span>
+                <span className="intro-option-unit">foto</span>
+              </button>
+            ))}
           </div>
+        </div>
+
+        <div className="intro-status reveal" style={{ '--d': '1.3s' } as React.CSSProperties}>
+          {count !== null && (
+            <div className={`intro-loader ${ready ? 'is-hidden' : ''}`}>
+              <div className="intro-bar">
+                <span style={{ '--p': `${progress * 100}%` } as React.CSSProperties} />
+              </div>
+              <span className="intro-count">Menyiapkan kenangan…</span>
+            </div>
+          )}
 
           <div className={`intro-action ${ready ? 'is-shown' : ''}`}>
             <button className="intro-enter" onClick={handleEnter} tabIndex={ready ? 0 : -1}>
