@@ -1,0 +1,17 @@
+.infinite-canvas {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.infinite-canvas canvas {
+  display: block;
+  touch-action: none; /* penting untuk drag & pinch di HP */
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.infinite-canvas canvas.is-dragging {
+  cursor: grabbing;
+}

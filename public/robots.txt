@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+# Sitemap dapat ditambahkan setelah domain final diketahui, contoh:
+# Sitemap: https://domain-anda.com/sitemap.xml
